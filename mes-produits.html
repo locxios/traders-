@@ -9,7 +9,7 @@
         * { box-sizing: border-box; font-family: 'Helvetica Neue', Arial, sans-serif; }
         body { margin: 0; background-color: #f8f8f8; color: #000; padding-bottom: 90px; }
 
-        .header { background: #E91E63; /* Modifié en Rose */ color: #fff; padding: 20px; display: flex; align-items: center; gap: 15px; }
+        .header { background: #E91E63; color: #fff; padding: 20px; display: flex; align-items: center; gap: 15px; }
         .header a { color: #fff; text-decoration: none; font-size: 20px; }
         .header h1 { margin: 0; font-size: 18px; }
 
@@ -50,18 +50,21 @@
         
         /* Conteneur Image */
         .product-img-box {
-            width: 75px; height: 75px; background: #f4f4f4; border-radius: 12px;
+            width: 78px; height: 78px; background: #fff5f8; border-radius: 12px;
             overflow: hidden; display: flex; align-items: center; justify-content: center;
-            border: 1px solid #ddd;
+            border: 1px solid #f8bbd0; flex-shrink: 0;
         }
-        .product-img-box img { width: 100%; height: 100%; object-fit: contain; }
-        .product-img-box i { font-size: 30px; color: #E91E63; }
+        .product-img-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
         .product-details { flex: 1; }
-        .product-details h3 { margin: 0 0 5px; font-size: 16px; color: #000; font-weight: bold; }
+        .product-details h3 { margin: 0 0 6px; font-size: 16px; color: #000; font-weight: bold; }
         .badge-active {
-            background: #fce4ec; color: #E91E63; font-size: 11px; padding: 3px 8px;
-            border-radius: 20px; font-weight: bold; display: inline-block;
+            background: #fce4ec; color: #E91E63; font-size: 11px; padding: 3px 9px;
+            border-radius: 20px; font-weight: bold; display: inline-flex; align-items: center; gap: 5px;
+        }
+        .badge-expired {
+            background: #f3f4f6; color: #6b7280; font-size: 11px; padding: 3px 9px;
+            border-radius: 20px; font-weight: bold; display: inline-flex; align-items: center; gap: 5px;
         }
 
         .product-stats {
@@ -71,9 +74,11 @@
         .product-stats div span { display: block; color: #666; font-size: 11px; margin-bottom: 2px; }
         .product-stats div strong { color: #E91E63; font-size: 14px; }
 
-        /* Barre de progression de l'investissement */
-        .progress-container { background: #eee; border-radius: 10px; height: 6px; width: 100%; overflow: hidden; }
-        .progress-bar { background: #E91E63; height: 100%; width: 100%; border-radius: 10px; }
+        .progress-meta {
+            display: flex; justify-content: space-between; font-size: 11px; color: #666; font-weight: 600;
+        }
+        .progress-container { background: #eee; border-radius: 10px; height: 7px; width: 100%; overflow: hidden; }
+        .progress-bar { background: #E91E63; height: 100%; border-radius: 10px; transition: width 0.3s ease; }
 
         /* Navigation Basse */
         .bottom-nav {
@@ -117,13 +122,103 @@
     <script>
         const dbUrl = "https://canal-e4274-default-rtdb.firebaseio.com";
         const userPhone = localStorage.getItem('userPhone');
+        const DAY_MS = 24 * 60 * 60 * 1000;
+        const DUREE_JOURS = 28;
+
+        const PRODUCT_IMAGES = {
+            "1": "IMG_5483.jpeg",
+            "2": "IMG_5484.jpeg",
+            "3": "IMG_5485.jpeg",
+            "4": "IMG_5486.jpeg",
+            "5": "IMG_5487.jpeg",
+            "6": "IMG_5488.jpeg",
+            "7": "IMG_5489.jpeg",
+            "8": "IMG_5490.jpeg"
+        };
 
         if (!userPhone) { window.location.href = 'index.html'; }
 
-        function formatDate(isoString) {
-            if (!isoString) return "Récemment";
-            const d = new Date(isoString);
-            return d.toLocaleDateString('fr-FR') + " " + d.toLocaleTimeString('fr-FR', {hour: '2-digit', minute:'2-digit'});
+        function cleanDigits(val) {
+            return String(val || '').replace(/\D/g, '').trim();
+        }
+
+        function parseTimestamp(val) {
+            if (!val) return null;
+            const num = Number(val);
+            if (!isNaN(num) && num > 0) return num;
+            const parsed = Date.parse(val);
+            return isNaN(parsed) ? null : parsed;
+        }
+
+        function resolveProductImage(item) {
+            if (item && item.img && String(item.img).trim() !== "") {
+                return String(item.img).trim();
+            }
+            const nameStr = String((item && (item.name || item.vip)) || "").toLowerCase();
+            const match = nameStr.match(/vip\s*([1-8])/);
+            if (match && PRODUCT_IMAGES[match[1]]) {
+                return PRODUCT_IMAGES[match[1]];
+            }
+            const price = Number((item && item.price) || 0);
+            if (price === 15000) return "IMG_5483.jpeg";
+            if (price === 30000) return "IMG_5484.jpeg";
+            if (price === 60000) return "IMG_5485.jpeg";
+            if (price === 120000) return "IMG_5486.jpeg";
+            if (price === 250000) return "IMG_5487.jpeg";
+            if (price === 450000) return "IMG_5488.jpeg";
+            if (price === 1000000) return "IMG_5489.jpeg";
+            if (price === 1200000) return "IMG_5490.jpeg";
+            return "IMG_5483.jpeg";
+        }
+
+        async function findUserAndPurchasesKeys() {
+            const rawSession = String(userPhone || '').trim();
+            const digits = cleanDigits(rawSession);
+            const candidates = Array.from(new Set([
+                rawSession,
+                digits,
+                digits ? `+${digits}` : ""
+            ].filter(Boolean)));
+
+            let matchedUserKey = candidates[0];
+            let matchedUserData = null;
+
+            for (const cand of candidates) {
+                const res = await fetch(`${dbUrl}/users/${encodeURIComponent(cand)}.json`);
+                const data = await res.json();
+                if (data && typeof data === 'object') {
+                    matchedUserKey = cand;
+                    matchedUserData = data;
+                    break;
+                }
+            }
+
+            let matchedPurchaseKey = candidates[0];
+            let matchedPurchases = null;
+
+            for (const cand of candidates) {
+                const res = await fetch(`${dbUrl}/purchases/${encodeURIComponent(cand)}.json`);
+                const data = await res.json();
+                if (data && typeof data === 'object' && Object.keys(data).length > 0) {
+                    matchedPurchaseKey = cand;
+                    matchedPurchases = data;
+                    break;
+                }
+            }
+
+            return {
+                userKey: matchedUserKey,
+                userData: matchedUserData,
+                purchaseKey: matchedPurchaseKey,
+                purchases: matchedPurchases
+            };
+        }
+
+        function formatDate(val) {
+            const ts = parseTimestamp(val);
+            if (!ts) return "Récemment";
+            const d = new Date(ts);
+            return d.toLocaleDateString('fr-FR') + " " + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
         }
 
         async function processDailyEarningsAndLoad() {
@@ -132,9 +227,7 @@
             grid.innerHTML = "<p style='text-align:center; padding:20px;'>Vérification et chargement de vos investissements...</p>";
 
             try {
-                // 1. Lire les produits achetés de l'utilisateur
-                const purchasesRes = await fetch(`${dbUrl}/purchases/${userPhone}.json`);
-                const purchases = await purchasesRes.json();
+                const { userKey, userData, purchaseKey, purchases } = await findUserAndPurchasesKeys();
 
                 if (!purchases || Object.keys(purchases).length === 0) {
                     grid.innerHTML = "";
@@ -144,89 +237,112 @@
 
                 empty.style.display = "none";
 
-                // 2. Lire les données de profil de l'utilisateur (pour le solde actuel)
-                const userRes = await fetch(`${dbUrl}/users/${userPhone}.json`);
-                const currentUser = await userRes.json();
-
                 let totalNewEarnings = 0;
-                const now = new Date();
+                const nowMs = Date.now();
 
-                // Parcourir chaque contrat pour vérifier s'il y a des revenus à collecter automatiquement
-                for (let pId in purchases) {
+                for (const pId of Object.keys(purchases)) {
                     const item = purchases[pId];
-                    const daily = item.dailyIncome || 0;
-                    
-                    // Déterminer le point de repère pour le calcul des 24h
-                    const baseDateStr = item.dernierCollecte || item.dateAchat;
-                    const baseDate = new Date(baseDateStr);
-                    
-                    // Calcul de la différence en millisecondes
-                    const diffMs = now - baseDate;
-                    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24)); // Nombre de tranches de 24 heures entières écoulées
+                    if (!item || typeof item !== 'object') continue;
 
-                    if (diffDays > 0) {
-                        const earningsToCollect = daily * diffDays;
-                        totalNewEarnings += earningsToCollect;
+                    const daily = Number(item.dailyIncome || item.jour || 0);
+                    const startTs = parseTimestamp(item.dateAchat) || nowMs;
+                    const maxEndTs = startTs + (DUREE_JOURS * DAY_MS);
+                    const expireTs = parseTimestamp(item.expireLe) || maxEndTs;
+                    const finalEndTs = Math.min(expireTs, maxEndTs);
 
-                        // Reculer le marqueur de collecte du nombre exact de jours payés
-                        const newCollecteDate = new Date(baseDate.getTime() + diffDays * 24 * 60 * 60 * 1000);
-                        
-                        // Mettre à jour la date de dernière récolte de ce produit spécifique
-                        await fetch(`${dbUrl}/purchases/${userPhone}/${pId}.json`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({ dernierCollecte: newCollecteDate.toISOString() })
-                        });
-                        
-                        // Mettre à jour notre copie locale pour l'affichage immédiat
-                        item.dernierCollecte = newCollecteDate.toISOString();
+                    const baseTs =
+                        parseTimestamp(item.dernierCollecte) ||
+                        parseTimestamp(item.lastHarvest) ||
+                        startTs;
+
+                    const effectiveNow = Math.min(nowMs, finalEndTs);
+
+                    if (daily > 0 && effectiveNow > baseTs) {
+                        const diffDays = Math.floor((effectiveNow - baseTs) / DAY_MS);
+                        if (diffDays > 0) {
+                            const earningsToCollect = daily * diffDays;
+                            totalNewEarnings += earningsToCollect;
+
+                            const newCollecteTs = Math.min(baseTs + (diffDays * DAY_MS), finalEndTs);
+                            const newCollecteIso = new Date(newCollecteTs).toISOString();
+
+                            await fetch(`${dbUrl}/purchases/${encodeURIComponent(purchaseKey)}/${encodeURIComponent(pId)}.json`, {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ dernierCollecte: newCollecteIso })
+                            });
+
+                            item.dernierCollecte = newCollecteIso;
+                        }
+                    }
+
+                    if (!item.expireLe) {
+                        item.expireLe = new Date(finalEndTs).toISOString();
+                    }
+                    if (!item.img) {
+                        item.img = resolveProductImage(item);
                     }
                 }
 
-                // Si de nouveaux revenus ont été collectés, on met à jour le profil global de l'utilisateur
-                if (totalNewEarnings > 0 && currentUser) {
-                    const updatedBalance = (currentUser.balance || 0) + totalNewEarnings;
-                    const updatedEarnings = (currentUser.earnings || 0) + totalNewEarnings;
+                if (totalNewEarnings > 0 && userData && userKey) {
+                    const updatedBalance = Number(userData.balance || 0) + totalNewEarnings;
+                    const updatedEarnings = Number(userData.earnings || 0) + totalNewEarnings;
 
-                    await fetch(`${dbUrl}/users/${userPhone}.json`, {
+                    await fetch(`${dbUrl}/users/${encodeURIComponent(userKey)}.json`, {
                         method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             balance: updatedBalance,
                             earnings: updatedEarnings
                         })
                     });
-                    
-                    alert(`Gains collectés automatiquement : +${totalNewEarnings.toLocaleString()} FC ajoutés à votre solde !`);
+
+                    alert(`Gains collectés automatiquement : +${Math.floor(totalNewEarnings).toLocaleString()} FC ajoutés à votre solde !`);
                 }
 
-                // 3. Génération et affichage propre des cartes de produits
                 grid.innerHTML = "";
-                for (let pId in purchases) {
+                for (const pId of Object.keys(purchases)) {
                     const item = purchases[pId];
-                    
-                    // Utilisation directe de l'image liée à l'achat (ex: IMG_5483.jpeg)
-                    const itemImg = item.img || "IMG_5483.jpeg";
+                    if (!item || typeof item !== 'object') continue;
+
+                    const itemImg = resolveProductImage(item);
+                    const price = Number(item.price || item.prix || 0);
+                    const daily = Number(item.dailyIncome || item.jour || 0);
+                    const startTs = parseTimestamp(item.dateAchat) || nowMs;
+                    const maxEndTs = startTs + (DUREE_JOURS * DAY_MS);
+                    const expireTs = Math.min(parseTimestamp(item.expireLe) || maxEndTs, maxEndTs);
+                    const isExpired = nowMs >= expireTs;
+
+                    const elapsedDays = Math.min(
+                        DUREE_JOURS,
+                        Math.max(0, Math.floor((Math.min(nowMs, expireTs) - startTs) / DAY_MS))
+                    );
+                    const progressPercent = Math.min(100, Math.round((elapsedDays / DUREE_JOURS) * 100));
 
                     const card = document.createElement('div');
                     card.className = 'product-card';
                     card.innerHTML = `
                         <div class="product-top">
                             <div class="product-img-box">
-                                <img src="${itemImg}" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
-                                <i class="fas fa-chart-line" style="display:none; font-size: 30px; color: #E91E63;"></i>
+                                <img src="${itemImg}" alt="${item.name || 'Produit VIP'}" onerror="this.onerror=null; this.src='IMG_5483.jpeg';">
                             </div>
                             <div class="product-details">
                                 <h3>${item.name || "Machine de Location"}</h3>
-                                <span class="badge-active"><i class="fas fa-sync fa-spin"></i> En cours de production</span>
+                                ${
+                                    isExpired
+                                        ? `<span class="badge-expired"><i class="fas fa-check-circle"></i> Cycle de 28 jours terminé</span>`
+                                        : `<span class="badge-active"><i class="fas fa-sync fa-spin"></i> Actif (28 jours)</span>`
+                                }
                             </div>
                         </div>
                         <div class="product-stats">
                             <div>
                                 <span>Capital investi</span>
-                                <b style="color: #333; font-size: 13px;">${(item.price || 0).toLocaleString()} FC</b>
+                                <b style="color: #333; font-size: 13px;">${price.toLocaleString()} FC</b>
                             </div>
                             <div>
                                 <span>Revenu quotidien</span>
-                                <strong>${(item.dailyIncome || 0).toLocaleString()} FC</strong>
+                                <strong>${daily.toLocaleString()} FC</strong>
                             </div>
                         </div>
                         <div class="product-stats">
@@ -239,8 +355,12 @@
                                 <span style="font-weight:500; color:#E91E63;">${formatDate(item.dernierCollecte || item.dateAchat)}</span>
                             </div>
                         </div>
+                        <div class="progress-meta">
+                            <span>Progression : ${elapsedDays} / ${DUREE_JOURS} jours</span>
+                            <span>${progressPercent}%</span>
+                        </div>
                         <div class="progress-container">
-                            <div class="progress-bar"></div>
+                            <div class="progress-bar" style="width: ${progressPercent}%;"></div>
                         </div>
                     `;
                     grid.appendChild(card);
