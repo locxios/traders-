@@ -129,7 +129,7 @@
     <div class="commission-grid">
         <div class="comm-card">
             <div class="lv-badge">Lv1</div>
-            <div class="comm-rate">Commission : 25%</div>
+            <div class="comm-rate">Commission : 20%</div>
             <div class="comm-stats">Membres : <span id="countLv1">0</span><br>Gains : <span id="rewardLv1">0 FC</span></div>
         </div>
         <div class="comm-card">
@@ -153,11 +153,11 @@
         <div class="invite-title">Commencez à inviter</div>
         <div class="copy-box">
             <div class="copy-text" id="inviteCode">Génération...</div>
-            <button class="btn-copy" onclick="copyText('inviteCode')">Copier</button>
+            <button type="button" class="btn-copy" onclick="copyText('inviteCode')">Copier</button>
         </div>
         <div class="copy-box">
             <div class="copy-text" id="inviteLink">Génération...</div>
-            <button class="btn-copy" onclick="copyText('inviteLink')">Copier</button>
+            <button type="button" class="btn-copy" onclick="copyText('inviteLink')">Copier</button>
         </div>
     </div>
 
@@ -176,109 +176,227 @@
     <script>
         const dbUrl = "https://canal-e4274-default-rtdb.firebaseio.com/users";
         const userPhone = localStorage.getItem('userPhone');
-        // URL exacte mise à jour vers ta nouvelle plateforme
         const baseUrl = "https://locxios.github.io/traders-/";
 
         if (!userPhone) { window.location.href = 'index.html'; }
 
-        // Fonction pour générer un code composé uniquement de lettres majuscules
-        function generateLetterCode() {
-            const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        function normalizeStr(val) {
+            return String(val || '').trim().toLowerCase();
+        }
+
+        function cleanDigits(val) {
+            return String(val || '').replace(/\D/g, '').trim();
+        }
+
+        function sanitizeCode(val) {
+            return String(val || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+        }
+
+        // Fonction pour générer un code composé de 6 lettres minuscules
+        function generateLetterCode(existingCodes = new Set()) {
+            const letters = "abcdefghijklmnopqrstuvwxyz";
             let result = "";
-            for (let i = 0; i < 6; i++) {
-                result += letters.charAt(Math.floor(Math.random() * letters.length));
+            for (let attempt = 0; attempt < 100; attempt++) {
+                result = "";
+                for (let i = 0; i < 6; i++) {
+                    result += letters.charAt(Math.floor(Math.random() * letters.length));
+                }
+                if (!existingCodes.has(result)) return result;
             }
             return result;
         }
 
         function copyText(id) {
             const text = document.getElementById(id).innerText;
-            navigator.clipboard.writeText(text).then(() => {
-                alert("Copié avec succès !");
-            }).catch(err => {
-                console.error("Erreur de copie : ", err);
-            });
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text)
+                    .then(() => alert("Copié avec succès !"))
+                    .catch(() => fallbackCopy(text));
+            } else {
+                fallbackCopy(text);
+            }
+        }
+
+        function fallbackCopy(text) {
+            const input = document.createElement('input');
+            input.value = text;
+            document.body.appendChild(input);
+            input.select();
+            document.execCommand('copy');
+            document.body.removeChild(input);
+            alert("Copié avec succès !");
+        }
+
+        function getIdentifiers(key, userObj) {
+            const ids = new Set();
+            const normKey = normalizeStr(key);
+            const digitsKey = cleanDigits(key);
+            const code = sanitizeCode(userObj && userObj.inviteCode);
+            const myCode = sanitizeCode(userObj && userObj.myInviteCode);
+            const phone = normalizeStr(userObj && userObj.phone);
+            const phoneDigits = cleanDigits(userObj && userObj.phone);
+
+            if (normKey) ids.add(normKey);
+            if (digitsKey) ids.add(digitsKey);
+            if (code) ids.add(code);
+            if (myCode) ids.add(myCode);
+            if (phone) ids.add(phone);
+            if (phoneDigits) ids.add(phoneDigits);
+
+            return ids;
+        }
+
+        function isReferredByIds(memberObj, sponsorIds) {
+            if (!memberObj || !memberObj.referredBy) return false;
+            const refNorm = normalizeStr(memberObj.referredBy);
+            const refDigits = cleanDigits(memberObj.referredBy);
+            const refCode = sanitizeCode(memberObj.referredBy);
+            if (!refNorm || refNorm === "direct") return false;
+
+            return (
+                sponsorIds.has(refNorm) ||
+                (refDigits && sponsorIds.has(refDigits)) ||
+                (refCode && sponsorIds.has(refCode))
+            );
         }
 
         async function loadTeamData() {
             try {
                 const response = await fetch(`${dbUrl}.json`);
-                const users = await response.json();
-                
-                let myInviteCode = "";
-                let lv1Count = 0, lv2Count = 0, lv3Count = 0;
-                let lv1Gains = 0, lv2Gains = 0, lv3Gains = 0;
+                const users = (await response.json()) || {};
 
-                let lv1Codes = [];
-                let lv2Codes = [];
+                const sessionNorm = normalizeStr(userPhone);
+                const sessionDigits = cleanDigits(userPhone);
 
-                if (users) {
-                    const currentUserData = users[userPhone];
-                    
-                    if (currentUserData) {
-                        // Récupérer le code en lettres existant ou en créer un nouveau
-                        if (currentUserData.inviteCode && /^[A-Z]{6}$/.test(currentUserData.inviteCode)) {
-                            myInviteCode = currentUserData.inviteCode;
-                        } else {
-                            myInviteCode = generateLetterCode();
-                            // Sauvegarder le nouveau code généré dans la DB
-                            await fetch(`${dbUrl}/${userPhone}.json`, {
-                                method: 'PATCH',
-                                body: JSON.stringify({ inviteCode: myInviteCode })
-                            });
-                        }
+                let currentKey = null;
+                let currentUserData = null;
 
-                        lv1Gains = currentUserData.totalGainsLV1 || 0;
-                        lv2Gains = currentUserData.totalGainsLV2 || 0;
-                        lv3Gains = currentUserData.totalGainsLV3 || 0;
-                    }
+                for (const [key, u] of Object.entries(users)) {
+                    if (!u) continue;
+                    const kNorm = normalizeStr(key);
+                    const kDigits = cleanDigits(key);
+                    const pNorm = normalizeStr(u.phone);
+                    const pDigits = cleanDigits(u.phone);
 
-                    // Affichage immédiat du code et du lien avec la nouvelle URL de base
-                    document.getElementById('inviteCode').innerText = myInviteCode;
-                    document.getElementById('inviteLink').innerText = `${baseUrl}register.html?ref=${myInviteCode}`;
-
-                    // Cartographier les structures d'invitations basées sur les codes de lettres
-                    for (let id in users) {
-                        const u = users[id];
-                        if (u.phone && u.referredBy === myInviteCode) {
-                            lv1Count++;
-                            if (u.inviteCode && !lv1Codes.includes(u.inviteCode)) {
-                                lv1Codes.push(u.inviteCode);
-                            }
-                        }
-                    }
-
-                    for (let id in users) {
-                        const u = users[id];
-                        if (u.phone && u.referredBy && lv1Codes.includes(u.referredBy)) {
-                            if (u.inviteCode !== myInviteCode) {
-                                lv2Count++;
-                                if (u.inviteCode && !lv2Codes.includes(u.inviteCode)) {
-                                    lv2Codes.push(u.inviteCode);
-                                }
-                            }
-                        }
-                    }
-
-                    for (let id in users) {
-                        const u = users[id];
-                        if (u.referredBy && lv2Codes.includes(u.referredBy)) {
-                            if (u.inviteCode !== myInviteCode && !lv1Codes.includes(u.inviteCode)) {
-                                lv3Count++;
-                            }
-                        }
+                    if (
+                        kNorm === sessionNorm ||
+                        (sessionDigits && kDigits === sessionDigits) ||
+                        (pNorm && pNorm === sessionNorm) ||
+                        (sessionDigits && pDigits && pDigits === sessionDigits)
+                    ) {
+                        currentKey = key;
+                        currentUserData = u;
+                        break;
                     }
                 }
 
-                // Liaison des données avec l'interface graphique
+                const existingCodes = new Set();
+                for (const [, u] of Object.entries(users)) {
+                    if (!u) continue;
+                    const c1 = sanitizeCode(u.inviteCode);
+                    const c2 = sanitizeCode(u.myInviteCode);
+                    if (c1) existingCodes.add(c1);
+                    if (c2) existingCodes.add(c2);
+                }
+
+                let myInviteCode = "";
+                let lv1Gains = 0, lv2Gains = 0, lv3Gains = 0;
+
+                if (currentUserData) {
+                    const existingCode = sanitizeCode(currentUserData.inviteCode || currentUserData.myInviteCode);
+                    if (existingCode && /^[a-z0-9]{6}$/.test(existingCode)) {
+                        myInviteCode = existingCode;
+                    } else {
+                        myInviteCode = generateLetterCode(existingCodes);
+                        if (currentKey) {
+                            await fetch(`${dbUrl}/${encodeURIComponent(currentKey)}.json`, {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ inviteCode: myInviteCode })
+                            });
+                        }
+                    }
+
+                    lv1Gains = Number(currentUserData.totalGainsLV1 || 0);
+                    lv2Gains = Number(currentUserData.totalGainsLV2 || 0);
+                    lv3Gains = Number(currentUserData.totalGainsLV3 || 0);
+                } else {
+                    myInviteCode = generateLetterCode(existingCodes);
+                }
+
+                document.getElementById('inviteCode').innerText = myInviteCode;
+                document.getElementById('inviteLink').innerText = `${baseUrl}register.html?ref=${myInviteCode}`;
+
+                const entries = Object.entries(users)
+                    .filter(([, u]) => u && typeof u === 'object')
+                    .map(([key, u]) => ({
+                        key,
+                        data: u,
+                        ids: getIdentifiers(key, u)
+                    }));
+
+                const rootIds = new Set([
+                    sessionNorm,
+                    sessionDigits,
+                    myInviteCode,
+                    currentKey ? normalizeStr(currentKey) : "",
+                    currentKey ? cleanDigits(currentKey) : "",
+                    currentUserData && currentUserData.phone ? normalizeStr(currentUserData.phone) : "",
+                    currentUserData && currentUserData.phone ? cleanDigits(currentUserData.phone) : ""
+                ].filter(Boolean));
+
+                const seenMembers = new Set(rootIds);
+
+                const lv1Entries = entries.filter(e => {
+                    if (isReferredByIds(e.data, rootIds)) {
+                        return true;
+                    }
+                    return false;
+                });
+
+                const uniqueLv1 = [];
+                lv1Entries.forEach(e => {
+                    const marker = normalizeStr(e.key);
+                    if (!seenMembers.has(marker)) {
+                        seenMembers.add(marker);
+                        uniqueLv1.push(e);
+                    }
+                });
+
+                const uniqueLv2 = [];
+                uniqueLv1.forEach(u1 => {
+                    entries.forEach(e => {
+                        const marker = normalizeStr(e.key);
+                        if (!seenMembers.has(marker) && isReferredByIds(e.data, u1.ids)) {
+                            seenMembers.add(marker);
+                            uniqueLv2.push(e);
+                        }
+                    });
+                });
+
+                const uniqueLv3 = [];
+                uniqueLv2.forEach(u2 => {
+                    entries.forEach(e => {
+                        const marker = normalizeStr(e.key);
+                        if (!seenMembers.has(marker) && isReferredByIds(e.data, u2.ids)) {
+                            seenMembers.add(marker);
+                            uniqueLv3.push(e);
+                        }
+                    });
+                });
+
+                const lv1Count = uniqueLv1.length;
+                const lv2Count = uniqueLv2.length;
+                const lv3Count = uniqueLv3.length;
+
                 document.getElementById('countLv1').innerText = lv1Count;
-                document.getElementById('rewardLv1').innerText = lv1Gains.toLocaleString() + " FC";
+                document.getElementById('rewardLv1').innerText = Math.floor(lv1Gains).toLocaleString() + " FC";
 
                 document.getElementById('countLv2').innerText = lv2Count;
-                document.getElementById('rewardLv2').innerText = lv2Gains.toLocaleString() + " FC";
+                document.getElementById('rewardLv2').innerText = Math.floor(lv2Gains).toLocaleString() + " FC";
 
                 document.getElementById('countLv3').innerText = lv3Count;
-                document.getElementById('rewardLv3').innerText = lv3Gains.toLocaleString() + " FC";
+                document.getElementById('rewardLv3').innerText = Math.floor(lv3Gains).toLocaleString() + " FC";
 
                 document.getElementById('totalTeam').innerText = (lv1Count + lv2Count + lv3Count).toLocaleString();
 
