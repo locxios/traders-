@@ -66,7 +66,7 @@
                 <label>Montant à retirer</label>
                 <div class="input-wrapper">
                     <span>FC</span>
-                    <input type="number" id="withdrawAmount" placeholder="Min. 5000" oninput="calculateFees()">
+                    <input type="number" id="withdrawAmount" placeholder="Min. 1000" min="1000" oninput="calculateFees()">
                 </div>
             </div>
 
@@ -79,7 +79,7 @@
             </div>
 
             <div class="info-calcul">
-                <div><span>Frais de retrait (15%) :</span> <span id="feeLabel">0 FC</span></div>
+                <div><span>Frais de retrait (11%) :</span> <span id="feeLabel">0 FC</span></div>
                 <div><strong style="color:#000;">Montant net à recevoir :</strong> <strong id="netLabel" style="color:#E91E63;">0 FC</strong></div>
             </div>
 
@@ -94,8 +94,8 @@
             <h3>Conditions de retrait</h3>
             <ul>
                 <li><strong>Obligation :</strong> Sécurité activée — Seuls les membres ayant un investissement (VIP) actif ont droit au retrait.</li>
-                <li>Montant minimum de retrait : <strong>5 000 FC</strong>.</li>
-                <li>Frais de service : <strong>15%</strong> (Inclus maintenance de la plateforme).</li>
+                <li>Montant minimum de retrait : <strong>1 000 FC</strong>.</li>
+                <li>Frais de service : <strong>11%</strong> (Inclus maintenance de la plateforme).</li>
                 <li><strong>Limite :</strong> Un seul retrait autorisé par 24 heures.</li>
                 <li>Traitement : 4h à 24h.</li>
             </ul>
@@ -105,6 +105,8 @@
     <script>
         const dbUrl = "https://canal-e4274-default-rtdb.firebaseio.com";
         const userPhone = localStorage.getItem('userPhone');
+        const MIN_WITHDRAW = 1000;
+        const FEE_RATE = 0.11;
         let currentBalance = 0;
 
         if (!userPhone) { window.location.href = 'index.html'; }
@@ -127,7 +129,7 @@
 
         function calculateFees() {
             const amount = parseFloat(document.getElementById('withdrawAmount').value) || 0;
-            const fee = amount * 0.15; // Modifié à 15%
+            const fee = amount * FEE_RATE;
             const net = amount - fee;
             document.getElementById('feeLabel').innerText = Math.floor(fee).toLocaleString() + " FC";
             document.getElementById('netLabel').innerText = (net > 0 ? Math.floor(net) : 0).toLocaleString() + " FC";
@@ -152,7 +154,7 @@
                 return;
             }
 
-            if (isNaN(amount) || amount < 5000) { alert("Minimum de retrait : 5 000 FC"); return; } // Modifié à 5000
+            if (isNaN(amount) || amount < MIN_WITHDRAW) { alert("Minimum de retrait : 1 000 FC"); return; }
             if (amount > currentBalance) { alert("Solde insuffisant."); return; }
             if (receiver.length < 9) { alert("Numéro de réception invalide."); return; }
 
@@ -176,7 +178,7 @@
                 const request = {
                     userAccount: userPhone,
                     amount: amount,
-                    netAmount: Math.floor(amount * 0.85), // Modifié à 85% net restant
+                    netAmount: Math.floor(amount * (1 - FEE_RATE)),
                     receiverPhone: receiver,
                     date: new Date().toLocaleString(),
                     status: "en_attente"
