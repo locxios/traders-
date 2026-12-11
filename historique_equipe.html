@@ -9,14 +9,14 @@
         * { box-sizing: border-box; font-family: 'Helvetica Neue', Arial, sans-serif; }
         body { margin: 0; background-color: #f8f8f8; color: #000; padding-bottom: 30px; }
 
-        .header { background: #E91E63; /* Modifié en Rose */ color: #fff; padding: 20px; display: flex; align-items: center; gap: 15px; }
+        .header { background: #E91E63; color: #fff; padding: 20px; display: flex; align-items: center; gap: 15px; }
         .header a { color: #fff; text-decoration: none; }
         
         .container { padding: 20px; }
 
         /* Carte d'investissement total de l'équipe */
         .team-investment-box {
-            background: linear-gradient(135deg, #E91E63, #ad1457); /* Modifié en dégradé Rose */
+            background: linear-gradient(135deg, #E91E63, #ad1457);
             color: #fff;
             padding: 25px;
             border-radius: 15px;
@@ -30,7 +30,7 @@
         /* Onglets pour basculer entre les niveaux */
         .tabs { display: flex; background: #fff; border-radius: 10px; padding: 5px; margin-bottom: 20px; border: 1px solid #eee; }
         .tab-btn { flex: 1; padding: 12px; border: none; background: transparent; font-weight: bold; font-size: 13px; color: #666; cursor: pointer; border-radius: 8px; text-align: center; }
-        .tab-btn.active { background: #E91E63; color: #fff; } /* Modifié en Rose */
+        .tab-btn.active { background: #E91E63; color: #fff; }
 
         /* Liste des membres */
         .member-list { display: none; flex-direction: column; gap: 12px; }
@@ -73,9 +73,9 @@
         </div>
 
         <div class="tabs">
-            <button class="tab-btn active" onclick="switchTab(event, 'lv1')">Niveau 1</button>
-            <button class="tab-btn" onclick="switchTab(event, 'lv2')">Niveau 2</button>
-            <button class="tab-btn" onclick="switchTab(event, 'lv3')">Niveau 3</button>
+            <button type="button" class="tab-btn active" onclick="switchTab(event, 'lv1')">Niveau 1</button>
+            <button type="button" class="tab-btn" onclick="switchTab(event, 'lv2')">Niveau 2</button>
+            <button type="button" class="tab-btn" onclick="switchTab(event, 'lv3')">Niveau 3</button>
         </div>
 
         <div id="loadingMessage" class="loading-msg">
@@ -91,9 +91,20 @@
     <script>
         const dbUrl = "https://canal-e4274-default-rtdb.firebaseio.com";
         const userPhone = localStorage.getItem('userPhone');
-        const myInviteCode = userPhone ? userPhone.slice(-6) : "";
 
         if (!userPhone) { window.location.href = 'index.html'; }
+
+        function normalizeStr(val) {
+            return String(val || '').trim().toLowerCase();
+        }
+
+        function cleanDigits(val) {
+            return String(val || '').replace(/\D/g, '').trim();
+        }
+
+        function sanitizeCode(val) {
+            return String(val || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+        }
 
         function switchTab(event, levelId) {
             const tabs = document.querySelectorAll('.tab-btn');
@@ -107,22 +118,131 @@
         }
 
         function formatPhone(phone) {
-            if (!phone || phone.length < 7) return phone;
-            return phone.substring(0, 3) + "xxx" + phone.substring(phone.length - 3);
+            const raw = String(phone || '');
+            if (!raw || raw.length < 7) return raw || 'Inconnu';
+            return raw.substring(0, 4) + "xxx" + raw.substring(raw.length - 3);
+        }
+
+        function formatDate(val) {
+            if (!val) return "Non spécifiée";
+            const d = new Date(val);
+            if (!isNaN(d.getTime())) {
+                return d.toLocaleDateString('fr-FR');
+            }
+            return String(val);
+        }
+
+        function getIdentifiers(key, userObj) {
+            const ids = new Set();
+            const normKey = normalizeStr(key);
+            const digitsKey = cleanDigits(key);
+            const code = sanitizeCode(userObj && userObj.inviteCode);
+            const myCode = sanitizeCode(userObj && userObj.myInviteCode);
+            const phone = normalizeStr(userObj && userObj.phone);
+            const phoneDigits = cleanDigits(userObj && userObj.phone);
+
+            if (normKey) ids.add(normKey);
+            if (digitsKey) ids.add(digitsKey);
+            if (code) ids.add(code);
+            if (myCode) ids.add(myCode);
+            if (phone) ids.add(phone);
+            if (phoneDigits) ids.add(phoneDigits);
+
+            return ids;
+        }
+
+        function isReferredByIds(memberObj, sponsorIds) {
+            if (!memberObj || !memberObj.referredBy) return false;
+            const refNorm = normalizeStr(memberObj.referredBy);
+            const refDigits = cleanDigits(memberObj.referredBy);
+            const refCode = sanitizeCode(memberObj.referredBy);
+            if (!refNorm || refNorm === "direct") return false;
+
+            return (
+                sponsorIds.has(refNorm) ||
+                (refDigits && sponsorIds.has(refDigits)) ||
+                (refCode && sponsorIds.has(refCode))
+            );
+        }
+
+        function getMemberInvestment(memberKey, memberObj, purchases) {
+            let total = 0;
+            if (purchases && typeof purchases === 'object') {
+                const candidateKeys = new Set([
+                    memberKey,
+                    memberObj && memberObj.phone,
+                    cleanDigits(memberKey),
+                    cleanDigits(memberObj && memberObj.phone),
+                    `+${cleanDigits(memberKey)}`,
+                    `+${cleanDigits(memberObj && memberObj.phone)}`
+                ].filter(Boolean));
+
+                for (const pKey of candidateKeys) {
+                    const userPurchases = purchases[pKey];
+                    if (userPurchases && typeof userPurchases === 'object') {
+                        for (const pId in userPurchases) {
+                            const item = userPurchases[pId];
+                            if (item && typeof item === 'object') {
+                                total += parseFloat(item.price || item.prix || 0) || 0;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (total === 0 && memberObj && memberObj.totalInvested) {
+                total = parseFloat(memberObj.totalInvested) || 0;
+            }
+            return total;
         }
 
         async function loadTeamHistory() {
             try {
                 const usersRes = await fetch(`${dbUrl}/users.json`);
-                const users = await usersRes.json();
+                const users = (await usersRes.json()) || {};
 
                 const purchasesRes = await fetch(`${dbUrl}/purchases.json`);
-                const purchases = await purchasesRes.json();
+                const purchases = (await purchasesRes.json()) || {};
+
+                const sessionNorm = normalizeStr(userPhone);
+                const sessionDigits = cleanDigits(userPhone);
+
+                let currentKey = null;
+                let currentUser = null;
+
+                for (const [key, u] of Object.entries(users)) {
+                    if (!u) continue;
+                    const kNorm = normalizeStr(key);
+                    const kDigits = cleanDigits(key);
+                    const pNorm = normalizeStr(u.phone);
+                    const pDigits = cleanDigits(u.phone);
+
+                    if (
+                        kNorm === sessionNorm ||
+                        (sessionDigits && kDigits === sessionDigits) ||
+                        (pNorm && pNorm === sessionNorm) ||
+                        (sessionDigits && pDigits && pDigits === sessionDigits)
+                    ) {
+                        currentKey = key;
+                        currentUser = u;
+                        break;
+                    }
+                }
+
+                const myInviteCode = sanitizeCode((currentUser && (currentUser.inviteCode || currentUser.myInviteCode)) || '');
+
+                const rootIds = new Set([
+                    sessionNorm,
+                    sessionDigits,
+                    myInviteCode,
+                    currentKey ? normalizeStr(currentKey) : "",
+                    currentKey ? cleanDigits(currentKey) : "",
+                    currentUser && currentUser.phone ? normalizeStr(currentUser.phone) : "",
+                    currentUser && currentUser.phone ? cleanDigits(currentUser.phone) : ""
+                ].filter(Boolean));
 
                 let totalInvestment = 0;
-                
-                let lv1Codes = [];
-                let lv2Codes = [];
 
                 const lv1Container = document.getElementById('lv1');
                 const lv2Container = document.getElementById('lv2');
@@ -132,69 +252,66 @@
                 lv2Container.innerHTML = "";
                 lv3Container.innerHTML = "";
 
-                if (users) {
-                    // ÉTAPE 1 : Niveau 1 Direct
-                    for (let id in users) {
-                        const u = users[id];
-                        if (u.phone && u.referredBy === myInviteCode) {
-                            const userCode = u.phone.slice(-6);
-                            if (!lv1Codes.includes(userCode)) lv1Codes.push(userCode);
+                const entries = Object.entries(users)
+                    .filter(([, u]) => u && typeof u === 'object')
+                    .map(([key, u]) => ({
+                        key,
+                        data: u,
+                        ids: getIdentifiers(key, u)
+                    }));
 
-                            let userInvest = 0;
-                            if (purchases && purchases[u.phone]) {
-                                for (let pId in purchases[u.phone]) {
-                                    userInvest += parseFloat(purchases[u.phone][pId].price || 0);
-                                }
-                            }
-                            totalInvestment += userInvest;
+                const seenMembers = new Set(rootIds);
 
-                            lv1Container.appendChild(createMemberCard(u, userInvest));
-                        }
+                const uniqueLv1 = [];
+                entries.forEach(e => {
+                    const marker = normalizeStr(e.key);
+                    if (!seenMembers.has(marker) && isReferredByIds(e.data, rootIds)) {
+                        seenMembers.add(marker);
+                        uniqueLv1.push(e);
                     }
+                });
 
-                    // ÉTAPE 2 : Niveau 2
-                    for (let id in users) {
-                        const u = users[id];
-                        if (u.phone && u.referredBy && lv1Codes.includes(u.referredBy)) {
-                            if (u.phone.slice(-6) !== myInviteCode) {
-                                const userCode = u.phone.slice(-6);
-                                if (!lv2Codes.includes(userCode)) lv2Codes.push(userCode);
-
-                                let userInvest = 0;
-                                if (purchases && purchases[u.phone]) {
-                                    for (let pId in purchases[u.phone]) {
-                                        userInvest += parseFloat(purchases[u.phone][pId].price || 0);
-                                    }
-                                }
-                                totalInvestment += userInvest;
-
-                                lv2Container.appendChild(createMemberCard(u, userInvest));
-                            }
+                const uniqueLv2 = [];
+                uniqueLv1.forEach(u1 => {
+                    entries.forEach(e => {
+                        const marker = normalizeStr(e.key);
+                        if (!seenMembers.has(marker) && isReferredByIds(e.data, u1.ids)) {
+                            seenMembers.add(marker);
+                            uniqueLv2.push(e);
                         }
-                    }
+                    });
+                });
 
-                    // ÉTAPE 3 : Niveau 3
-                    for (let id in users) {
-                        const u = users[id];
-                        if (u.phone && u.referredBy && lv2Codes.includes(u.referredBy)) {
-                            const userCode = u.phone.slice(-6);
-                            if (userCode !== myInviteCode && !lv1Codes.includes(userCode)) {
-                                
-                                let userInvest = 0;
-                                if (purchases && purchases[u.phone]) {
-                                    for (let pId in purchases[u.phone]) {
-                                        userInvest += parseFloat(purchases[u.phone][pId].price || 0);
-                                    }
-                                }
-                                totalInvestment += userInvest;
-
-                                lv3Container.appendChild(createMemberCard(u, userInvest));
-                            }
+                const uniqueLv3 = [];
+                uniqueLv2.forEach(u2 => {
+                    entries.forEach(e => {
+                        const marker = normalizeStr(e.key);
+                        if (!seenMembers.has(marker) && isReferredByIds(e.data, u2.ids)) {
+                            seenMembers.add(marker);
+                            uniqueLv3.push(e);
                         }
-                    }
-                }
+                    });
+                });
 
-                document.getElementById('totalTeamInvestment').innerText = totalInvestment.toLocaleString() + " FC";
+                uniqueLv1.forEach(u => {
+                    const userInvest = getMemberInvestment(u.key, u.data, purchases);
+                    totalInvestment += userInvest;
+                    lv1Container.appendChild(createMemberCard(u.key, u.data, userInvest));
+                });
+
+                uniqueLv2.forEach(u => {
+                    const userInvest = getMemberInvestment(u.key, u.data, purchases);
+                    totalInvestment += userInvest;
+                    lv2Container.appendChild(createMemberCard(u.key, u.data, userInvest));
+                });
+
+                uniqueLv3.forEach(u => {
+                    const userInvest = getMemberInvestment(u.key, u.data, purchases);
+                    totalInvestment += userInvest;
+                    lv3Container.appendChild(createMemberCard(u.key, u.data, userInvest));
+                });
+
+                document.getElementById('totalTeamInvestment').innerText = Math.floor(totalInvestment).toLocaleString() + " FC";
 
                 checkIfEmpty(lv1Container);
                 checkIfEmpty(lv2Container);
@@ -208,21 +325,23 @@
             }
         }
 
-        function createMemberCard(user, investmentAmount) {
+        function createMemberCard(key, user, investmentAmount) {
             const card = document.createElement('div');
             card.className = 'member-card';
             
             const isVIP = investmentAmount > 0;
             const statusClass = isVIP ? 'status-active' : 'status-inactive';
             const statusText = isVIP ? 'Investisseur VIP' : 'Inactif';
+            const rawPhone = (user && user.phone) || key;
+            const regDate = formatDate((user && (user.dateInscription || user.date)) || "");
 
             card.innerHTML = `
                 <div class="member-info">
                     <div class="member-avatar"><i class="fas fa-user"></i></div>
                     <div class="member-details">
-                        <h4>${formatPhone(user.phone)}</h4>
-                        <p>Inscrit le : ${user.dateInscription || "Non spécifiée"}</p>
-                        <p style="color:#E91E63; font-weight:bold; margin-top:2px;">Investi : ${investmentAmount.toLocaleString()} FC</p>
+                        <h4>${formatPhone(rawPhone)}</h4>
+                        <p>Inscrit le : ${regDate}</p>
+                        <p style="color:#E91E63; font-weight:bold; margin-top:2px;">Investi : ${Math.floor(investmentAmount).toLocaleString()} FC</p>
                     </div>
                 </div>
                 <div class="member-status ${statusClass}">${statusText}</div>
