@@ -9,7 +9,7 @@
         * { box-sizing: border-box; font-family: 'Helvetica Neue', Arial, sans-serif; }
         body { margin: 0; background-color: #f8f8f8; color: #000; }
 
-        .header { background: #E91E63; /* Modifié en Rose */ color: #fff; padding: 20px; display: flex; align-items: center; gap: 15px; }
+        .header { background: #E91E63; color: #fff; padding: 20px; display: flex; align-items: center; gap: 15px; }
         .header a { color: #fff; text-decoration: none; font-size: 20px; }
         .header h1 { margin: 0; font-size: 18px; }
 
@@ -33,8 +33,8 @@
             border-bottom: 3px solid transparent;
         }
         .tab-item.active {
-            color: #E91E63; /* Modifié en Rose */
-            border-bottom-color: #E91E63; /* Modifié en Rose */
+            color: #E91E63;
+            border-bottom-color: #E91E63;
         }
 
         .content-section { padding: 15px; display: none; min-height: 300px; }
@@ -68,7 +68,7 @@
             box-shadow: 0 2px 5px rgba(0,0,0,0.02);
         }
         .tx-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-        .tx-amount { font-size: 16px; font-weight: bold; color: #E91E63; } /* Modifié en Rose */
+        .tx-amount { font-size: 16px; font-weight: bold; color: #E91E63; }
         .tx-amount.minus { color: #e74c3c; }
         
         .tx-status {
@@ -117,14 +117,37 @@
 
         if (!userPhone) { window.location.href = 'index.html'; }
 
+        function cleanDigits(val) {
+            return String(val || '').replace(/\D/g, '').trim();
+        }
+
+        function isCurrentUserTx(item) {
+            if (!item || typeof item !== 'object') return false;
+            const sessionRaw = String(userPhone || '').trim().toLowerCase();
+            const sessionDigits = cleanDigits(userPhone);
+
+            const candidates = [
+                item.userAccount,
+                item.user,
+                item.phone,
+                item.userId,
+                item.telephoneCompte
+            ].filter(Boolean);
+
+            return candidates.some(cand => {
+                const cRaw = String(cand).trim().toLowerCase();
+                const cDigits = cleanDigits(cand);
+                return cRaw === sessionRaw || (sessionDigits && cDigits && cDigits === sessionDigits);
+            });
+        }
+
         function openTab(evt, tabName) {
-            var i, content, tabs;
-            content = document.getElementsByClassName("content-section");
-            for (i = 0; i < content.length; i++) {
+            const content = document.getElementsByClassName("content-section");
+            for (let i = 0; i < content.length; i++) {
                 content[i].classList.remove("active");
             }
-            tabs = document.getElementsByClassName("tab-item");
-            for (i = 0; i < tabs.length; i++) {
+            const tabs = document.getElementsByClassName("tab-item");
+            for (let i = 0; i < tabs.length; i++) {
                 tabs[i].classList.remove("active");
             }
             document.getElementById(tabName).classList.add("active");
@@ -133,49 +156,54 @@
 
         function getStatusLabel(status) {
             if (!status) return "En attente";
-            const s = status.toLowerCase();
-            if (s === "en_attente") return "En attente";
-            if (s === "valide") return "Validé";
-            if (s === "paye") return "Payé";
-            if (s === "refuse" || s === "rejete") return "Refusé";
+            const s = String(status).toLowerCase().trim();
+            if (s === "en_attente" || s === "en attente" || s === "pending") return "En attente";
+            if (s === "valide" || s === "validé" || s === "approuvé" || s === "approuve" || s === "approved") return "Validé";
+            if (s === "paye" || s === "payé") return "Payé";
+            if (s === "refuse" || s === "refusé" || s === "rejete" || s === "rejeté" || s === "rejected") return "Refusé";
             return status;
         }
 
         function getStatusClass(status) {
             if (!status) return "en_attente";
-            const s = status.toLowerCase();
-            if (s === "valide" || s === "paye") return s;
-            if (s === "refuse" || s === "rejete") return "refuse";
+            const s = String(status).toLowerCase().trim();
+            if (s === "valide" || s === "validé" || s === "approuvé" || s === "approuve" || s === "approved") return "valide";
+            if (s === "paye" || s === "payé") return "paye";
+            if (s === "refuse" || s === "refusé" || s === "rejete" || s === "rejeté" || s === "rejected") return "refuse";
             return "en_attente";
         }
 
         async function fetchHistory() {
             try {
-                // 1. CHARGER LES RECHARGES
-                const rechargeRes = await fetch(`${mainBaseUrl}/recharges_en_attente.json`);
+                // 1. CHARGER LES RECHARGES DEPUIS /recharges.json
+                const rechargeRes = await fetch(`${mainBaseUrl}/recharges.json`);
                 const rechargesData = await rechargeRes.json();
                 const rechargesContainer = document.getElementById('recharges');
-                
+
                 let rechargesHtml = "";
                 let hasRecharges = false;
 
-                if (rechargesData) {
-                    for (let id in rechargesData) {
-                        const item = rechargesData[id];
-                        if (item.userAccount === userPhone || item.user === userPhone) {
+                if (rechargesData && typeof rechargesData === 'object') {
+                    const entries = Object.entries(rechargesData).reverse();
+                    for (const [, item] of entries) {
+                        if (isCurrentUserTx(item)) {
                             hasRecharges = true;
                             const currentStatus = item.status || "en_attente";
-                            
+                            const amount = parseFloat(item.amount ?? item.montant ?? 0) || 0;
+                            const network = item.network || item.reseau || "Mobile Money";
+                            const tid = item.transactionID || item.transactionId || item.messagePreuve || "N/A";
+                            const sender = item.senderPhone || item.expediteur || item.numeroExpediteur || "N/A";
+
                             rechargesHtml += `
                                 <div class="tx-card">
                                     <div class="tx-header">
-                                        <span class="tx-amount">+ ${(item.amount || 0).toLocaleString()} FC</span>
+                                        <span class="tx-amount">+ ${amount.toLocaleString()} FC</span>
                                         <span class="tx-status status-${getStatusClass(currentStatus)}">${getStatusLabel(currentStatus)}</span>
                                     </div>
                                     <div class="tx-details">
-                                        <strong>Réseau :</strong> ${item.network || "Inconnu"}<br>
-                                        <strong>TID :</strong> ${item.transactionID || "N/A"}<br>
-                                        <strong>Expéditeur :</strong> ${item.senderPhone || "N/A"}
+                                        <strong>Réseau :</strong> ${network}<br>
+                                        <strong>TID :</strong> ${tid}<br>
+                                        <strong>Expéditeur :</strong> ${sender}
                                     </div>
                                     <div class="tx-date">${item.date || ""}</div>
                                 </div>
@@ -183,10 +211,11 @@
                         }
                     }
                 }
-                if (hasRecharges) { rechargesContainer.innerHTML = rechargesHtml; }
+                if (hasRecharges) {
+                    rechargesContainer.innerHTML = rechargesHtml;
+                }
 
-
-                // 2. CHARGER LES RETRAITS
+                // 2. CHARGER LES RETRAITS DEPUIS /retraits.json
                 const retraitRes = await fetch(`${mainBaseUrl}/retraits.json`);
                 const retraitsData = await retraitRes.json();
                 const retraitsContainer = document.getElementById('retraits');
@@ -194,22 +223,27 @@
                 let retraitsHtml = "";
                 let hasRetraits = false;
 
-                if (retraitsData) {
-                    for (let id in retraitsData) {
-                        const item = retraitsData[id];
-                        if (item.userAccount === userPhone || item.user === userPhone) {
+                if (retraitsData && typeof retraitsData === 'object') {
+                    const entries = Object.entries(retraitsData).reverse();
+                    for (const [, item] of entries) {
+                        if (isCurrentUserTx(item)) {
                             hasRetraits = true;
                             const currentStatus = item.status || "en_attente";
+                            const amount = parseFloat(item.amount ?? item.montant ?? 0) || 0;
+                            const netAmount = parseFloat(item.netAmount ?? 0) || 0;
+                            const network = item.network || item.reseau || item.retraitReseau || "Mobile Money";
+                            const receiver = item.receiverPhone || item.receiver || item.receveurNum || "N/A";
 
                             retraitsHtml += `
                                 <div class="tx-card">
                                     <div class="tx-header">
-                                        <span class="tx-amount minus">- ${(item.amount || 0).toLocaleString()} FC</span>
+                                        <span class="tx-amount minus">- ${amount.toLocaleString()} FC</span>
                                         <span class="tx-status status-${getStatusClass(currentStatus)}">${getStatusLabel(currentStatus)}</span>
                                     </div>
                                     <div class="tx-details">
-                                        <strong>Réseau :</strong> ${item.network || "Mobile Money"}<br>
-                                        <strong>Destinataire :</strong> ${item.receiverPhone || item.receiver || "N/A"}
+                                        <strong>Réseau :</strong> ${network}<br>
+                                        <strong>Destinataire :</strong> ${receiver}
+                                        ${netAmount > 0 ? `<br><strong>Net reçu :</strong> ${netAmount.toLocaleString()} FC` : ""}
                                     </div>
                                     <div class="tx-date">${item.date || ""}</div>
                                 </div>
@@ -217,7 +251,9 @@
                         }
                     }
                 }
-                if (hasRetraits) { retraitsContainer.innerHTML = retraitsHtml; }
+                if (hasRetraits) {
+                    retraitsContainer.innerHTML = retraitsHtml;
+                }
 
             } catch (error) {
                 console.error("Erreur lors de la récupération des historiques :", error);
