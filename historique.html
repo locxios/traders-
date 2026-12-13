@@ -173,42 +173,71 @@
             return "en_attente";
         }
 
-        async function fetchHistory() {
-            try {
-                // 1. CHARGER LES RECHARGES DEPUIS /recharges.json
-                const rechargeRes = await fetch(`${mainBaseUrl}/recharges.json`);
-                const rechargesData = await rechargeRes.json();
-                const rechargesContainer = document.getElementById('recharges');
+        function mergeRechargeNodes(pendingData, legacyData) {
+            const seen = new Set();
+            const merged = [];
 
+            const addEntries = (dataObj) => {
+                if (!dataObj || typeof dataObj !== 'object') return;
+                for (const [id, item] of Object.entries(dataObj)) {
+                    if (!item || typeof item !== 'object') continue;
+                    const tid = String(item.transactionID || item.transactionId || item.messagePreuve || '').trim().toLowerCase();
+                    const amount = String(item.amount ?? item.montant ?? '');
+                    const dateStr = String(item.date || '').trim();
+                    const key = tid ? `tid:${tid}|amt:${amount}` : `id:${id}|amt:${amount}|dt:${dateStr}`;
+                    if (!seen.has(key)) {
+                        seen.add(key);
+                        merged.push(item);
+                    }
+                }
+            };
+
+            addEntries(pendingData);
+            addEntries(legacyData);
+            return merged.reverse();
+        }
+
+        async function fetchHistory() {
+            const rechargesContainer = document.getElementById('recharges');
+            const retraitsContainer = document.getElementById('retraits');
+
+            try {
+                // 1. CHARGER LES RECHARGES DEPUIS recharges_en_attente (et recharges si présent)
+                const [pendingRes, legacyRes] = await Promise.all([
+                    fetch(`${mainBaseUrl}/recharges_en_attente.json`).catch(() => null),
+                    fetch(`${mainBaseUrl}/recharges.json`).catch(() => null)
+                ]);
+
+                const pendingData = pendingRes && pendingRes.ok ? await pendingRes.json() : null;
+                const legacyData = legacyRes && legacyRes.ok ? await legacyRes.json() : null;
+
+                const allRecharges = mergeRechargeNodes(pendingData, legacyData);
                 let rechargesHtml = "";
                 let hasRecharges = false;
 
-                if (rechargesData && typeof rechargesData === 'object') {
-                    const entries = Object.entries(rechargesData).reverse();
-                    for (const [, item] of entries) {
-                        if (isCurrentUserTx(item)) {
-                            hasRecharges = true;
-                            const currentStatus = item.status || "en_attente";
-                            const amount = parseFloat(item.amount ?? item.montant ?? 0) || 0;
-                            const network = item.network || item.reseau || "Mobile Money";
-                            const tid = item.transactionID || item.transactionId || item.messagePreuve || "N/A";
-                            const sender = item.senderPhone || item.expediteur || item.numeroExpediteur || "N/A";
+                for (const item of allRecharges) {
+                    if (isCurrentUserTx(item)) {
+                        hasRecharges = true;
+                        const currentStatus = item.status || "en_attente";
+                        const amount = parseFloat(item.amount ?? item.montant ?? 0) || 0;
+                        const network = item.network || item.reseau || "Mobile Money";
+                        const tid = item.transactionID || item.transactionId || item.messagePreuve || "N/A";
+                        const sender = item.senderPhone || item.expediteur || item.numeroExpediteur || "N/A";
 
-                            rechargesHtml += `
-                                <div class="tx-card">
-                                    <div class="tx-header">
-                                        <span class="tx-amount">+ ${amount.toLocaleString()} FC</span>
-                                        <span class="tx-status status-${getStatusClass(currentStatus)}">${getStatusLabel(currentStatus)}</span>
-                                    </div>
-                                    <div class="tx-details">
-                                        <strong>Réseau :</strong> ${network}<br>
-                                        <strong>TID :</strong> ${tid}<br>
-                                        <strong>Expéditeur :</strong> ${sender}
-                                    </div>
-                                    <div class="tx-date">${item.date || ""}</div>
+                        rechargesHtml += `
+                            <div class="tx-card">
+                                <div class="tx-header">
+                                    <span class="tx-amount">+ ${amount.toLocaleString()} FC</span>
+                                    <span class="tx-status status-${getStatusClass(currentStatus)}">${getStatusLabel(currentStatus)}</span>
                                 </div>
-                            `;
-                        }
+                                <div class="tx-details">
+                                    <strong>Réseau :</strong> ${network}<br>
+                                    <strong>TID :</strong> ${tid}<br>
+                                    <strong>Expéditeur :</strong> ${sender}
+                                </div>
+                                <div class="tx-date">${item.date || ""}</div>
+                            </div>
+                        `;
                     }
                 }
                 if (hasRecharges) {
@@ -217,8 +246,7 @@
 
                 // 2. CHARGER LES RETRAITS DEPUIS /retraits.json
                 const retraitRes = await fetch(`${mainBaseUrl}/retraits.json`);
-                const retraitsData = await retraitRes.json();
-                const retraitsContainer = document.getElementById('retraits');
+                const retraitsData = retraitRes.ok ? await retraitRes.json() : null;
 
                 let retraitsHtml = "";
                 let hasRetraits = false;
